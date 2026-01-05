@@ -346,11 +346,92 @@ figure {
   height: auto;
 }
 
-.diagram-hint {
+.mobile-diagram {
   display: none;
-  margin: 8px 0 0;
+}
+
+.mobile-diagram code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--code-ink);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.m-label {
+  margin: 0 0 8px;
   color: var(--muted);
   font-size: 13px;
+  font-weight: 700;
+}
+
+.m-label.m-sep {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.m-flow {
+  display: grid;
+}
+
+.m-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.m-box {
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.m-box strong {
+  display: block;
+  font-size: 14px;
+}
+
+.m-box span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.m-arrow {
+  padding: 5px 0;
+  color: var(--muted);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.m-arrow::before {
+  content: "↓";
+  display: block;
+  margin-bottom: 1px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.m-steps {
+  margin: 0;
+  padding-left: 22px;
+}
+
+.m-steps li {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.m-steps li code {
+  color: var(--code-ink);
 }
 
 figcaption {
@@ -473,7 +554,7 @@ figcaption a,
 
 /* ------------------------------ Responsive ------------------------------ */
 
-@media (max-width: 820px) {
+@media (max-width: 900px) {
   .site-nav {
     display: none;
   }
@@ -504,13 +585,18 @@ figcaption a,
     padding: 32px 0;
   }
 
-  .diagram-viewport img {
-    width: 960px;
-    max-width: none;
+  .diagram-desktop {
+    display: none;
   }
 
-  .diagram-hint {
+  .mobile-diagram {
     display: block;
+    padding-top: 4px;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .lead {

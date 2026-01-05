@@ -66,18 +66,38 @@
       </p>
 
       <figure>
-        <div class="diagram-viewport" tabindex="0" role="region" aria-label="Streamed cache architecture diagram; scroll horizontally on narrow screens">
+        <div class="diagram-viewport diagram-desktop" tabindex="0" role="region" aria-label="Streamed cache architecture diagram">
           <img
             src="diagrams/architecture.png"
             width="2880"
             height="1185"
             alt="Architecture diagram: a Consumer calls StreamCache.get(); StreamCache reads the shared Arc Mutex HashMap; a tokio::spawn background task polls fetch() and subscribe() and writes to the shared map.">
         </div>
+        <div class="mobile-diagram" role="group" aria-label="Streamed cache architecture on narrow screens">
+          <p class="m-label">Read path</p>
+          <div class="m-flow">
+            <div class="m-box"><strong>Consumer</strong><span><code>get(city)</code> synchronous</span></div>
+            <div class="m-arrow">get(city)</div>
+            <div class="m-box"><strong>StreamCache</strong><span>short mutex lock and copy</span></div>
+            <div class="m-arrow">lock + read</div>
+            <div class="m-box"><strong>Shared map</strong><span><code>Arc&lt;Mutex&lt;HashMap&gt;&gt;</code></span></div>
+          </div>
+          <p class="m-label m-sep">Background write path</p>
+          <div class="m-flow">
+            <div class="m-row">
+              <div class="m-box"><strong>fetch()</strong><span>slow snapshot</span></div>
+              <div class="m-box"><strong>subscribe()</strong><span>live updates</span></div>
+            </div>
+            <div class="m-arrow">futures::select!</div>
+            <div class="m-box"><strong>Background task</strong><span><code>tokio::spawn</code></span></div>
+            <div class="m-arrow">lock + write</div>
+            <div class="m-box"><strong>Shared map</strong><span>updates insert; snapshot or_insert</span></div>
+          </div>
+        </div>
         <figcaption>
           <span><strong>Figure 1.</strong> Sync read path, background poller, and the shared map.</span>
           <a href="diagrams/architecture.html">Open interactive version <span aria-hidden="true">↗</span></a>
         </figcaption>
-        <p class="diagram-hint">Swipe sideways to pan the diagram.</p>
       </figure>
     </section>
 
@@ -101,9 +121,11 @@ let snapshot = api.fetch().await;
 let mut updates = api.subscribe().await;
 
 for (city, temp) in snapshot {
-    results.insert(city, temp);      <span class="comment">// overwrites newer values</span>
+    results.insert(city, temp);
 }
-while let Some(Ok((city, temp))) = updates.next().await {
+while let Some(Ok((city, temp))) =
+    updates.next().await
+{
     results.insert(city, temp);
 }</code></pre>
         </article>
@@ -117,18 +139,23 @@ while let Some(Ok((city, temp))) = updates.next().await {
           </ul>
 <pre><code><span class="comment">// streamed-cache</span>
 futures::select! {
-    fetch_result = fetch_future =&gt; {
-        if let Ok(initial) = fetch_result {
-            let mut result = results_clone.lock().expect("poisoned lock");
+    fetched = fetch_future =&gt; {
+        if let Ok(initial) = fetched {
+            let mut map = results.lock()
+                .expect("poisoned lock");
             for (city, temp) in initial {
-                result.entry(city).or_insert(temp);
+                map.entry(city)
+                    .or_insert(temp);
             }
         }
     }
-    item = subscribe_stream.try_next() =&gt; {
-        if let Ok(Some((city, temp))) = item {
-            let mut result = results_clone.lock().expect("poisoned lock");
-            result.insert(city, temp);
+    item = updates.try_next() =&gt; {
+        if let Ok(Some((city, temp))) =
+            item
+        {
+            let mut map = results.lock()
+                .expect("poisoned lock");
+            map.insert(city, temp);
         }
     }
     complete =&gt; break,
@@ -137,18 +164,33 @@ futures::select! {
       </div>
 
       <figure>
-        <div class="diagram-viewport" tabindex="0" role="region" aria-label="Default versus streamed-cache update workflow diagram; scroll horizontally on narrow screens">
+        <div class="diagram-viewport diagram-desktop" tabindex="0" role="region" aria-label="Default versus streamed-cache update workflow diagram">
           <img
             src="diagrams/default-vs-streamed.png"
             width="2880"
             height="1109"
             alt="Workflow comparison: the default lane awaits fetch, inserts the snapshot with an unconditional write, then returns a stale Paris value of 31. The streamed-cache lane runs fetch and subscribe together, inserts Paris 32 from the subscription, and uses or_insert for Berlin 29 and Paris 31.">
         </div>
+        <div class="mobile-diagram" role="group" aria-label="Default versus streamed-cache workflow on narrow screens">
+          <p class="m-label">Default first pass</p>
+          <ol class="m-steps">
+            <li><code>fetch().await</code> blocks listening until the snapshot returns</li>
+            <li><code>map.insert(snapshot)</code> writes Paris 31</li>
+            <li><code>subscribe()</code> starts late</li>
+            <li><code>get("Paris") → 31</code> returns the stale snapshot</li>
+          </ol>
+          <p class="m-label m-sep">streamed-cache</p>
+          <ol class="m-steps">
+            <li><code>select! loop</code> polls fetch and subscribe together</li>
+            <li><code>subscribe → insert</code> applies Paris 32 first</li>
+            <li><code>fetch → or_insert</code> adds Berlin 29 and keeps Paris 32</li>
+            <li><code>get("Paris") → 32</code> returns the newest delivered value</li>
+          </ol>
+        </div>
         <figcaption>
           <span><strong>Figure 2.</strong> How the same race resolves in each implementation.</span>
           <a href="diagrams/default-vs-streamed.html">Open interactive version <span aria-hidden="true">↗</span></a>
         </figcaption>
-        <p class="diagram-hint">Swipe sideways to pan the diagram.</p>
       </figure>
     </section>
 
@@ -161,18 +203,28 @@ futures::select! {
       </p>
 
       <figure>
-        <div class="diagram-viewport" tabindex="0" role="region" aria-label="Slow fetch versus newer subscription updates sequence diagram; scroll horizontally on narrow screens">
+        <div class="diagram-viewport diagram-desktop" tabindex="0" role="region" aria-label="Slow fetch versus newer subscription updates sequence diagram">
           <img
             src="diagrams/slow-fetch-race.png"
             width="2880"
             height="1992"
             alt="Sequence diagram: subscribe delivers London 27 and Paris 32, which are inserted into the shared map. A late fetch resolves with Berlin 29 and Paris 31; or_insert adds Berlin and keeps Paris 32. A synchronous get for Paris locks the map and returns Some(32).">
         </div>
+        <div class="mobile-diagram" role="group" aria-label="Slow fetch versus newer subscription updates sequence on narrow screens">
+          <ol class="m-steps">
+            <li><code>subscribe() → task</code> delivers London 27</li>
+            <li><code>task → map</code> inserts London 27</li>
+            <li><code>subscribe() → task</code> delivers Paris 32</li>
+            <li><code>task → map</code> inserts Paris 32</li>
+            <li><code>fetch() → task</code> resolves late with Berlin 29 and Paris 31</li>
+            <li><code>task → map</code> applies <code>or_insert(snapshot)</code>: adds Berlin 29 and keeps Paris 32</li>
+            <li><code>get("Paris")</code> locks the map and returns <code>Some(32)</code></li>
+          </ol>
+        </div>
         <figcaption>
           <span><strong>Figure 3.</strong> Subscription updates win over a late snapshot for the same city.</span>
           <a href="diagrams/slow-fetch-race.html">Open interactive version <span aria-hidden="true">↗</span></a>
         </figcaption>
-        <p class="diagram-hint">Swipe sideways to pan the diagram.</p>
       </figure>
     </section>
 
@@ -215,21 +267,18 @@ futures::select! {
         interleavings deterministically:
       </p>
       <ol class="tests-list">
-        <li><code>slower_fetch_does_not_overwrite_newer_updates</code> — subscription delivers London 27 and Paris 32; the released fetch returns Berlin 29 and stale Paris 31. Berlin is added and Paris stays 32.</li>
-        <li><code>fetch_loads_snapshot_and_later_updates_override_it</code> — the snapshot loads Paris 31 and Berlin 29 first; a gated subscription update then overrides Paris to 32.</li>
-        <li><code>fetch_error_does_not_stop_subscription_updates</code> — a failed fetch is logged and subscription updates continue, with the latest London update winning.</li>
-        <li><code>subscribe_error_does_not_stop_later_updates</code> — a stream error is skipped and a later London update is still applied.</li>
+        <li><code>slower_fetch_<wbr>does_not_<wbr>overwrite_<wbr>newer_updates</code> — subscription delivers London 27 and Paris 32; the released fetch returns Berlin 29 and stale Paris 31. Berlin is added and Paris stays 32.</li>
+        <li><code>fetch_loads_<wbr>snapshot_and_<wbr>later_updates_<wbr>override_it</code> — the snapshot loads Paris 31 and Berlin 29 first; a gated subscription update then overrides Paris to 32.</li>
+        <li><code>fetch_error_<wbr>does_not_stop_<wbr>subscription_<wbr>updates</code> — a failed fetch is logged and subscription updates continue, with the latest London update winning.</li>
+        <li><code>subscribe_error_<wbr>does_not_stop_<wbr>later_updates</code> — a stream error is skipped and a later London update is still applied.</li>
       </ol>
 
 <pre><code>$ cargo test
 running 4 tests
-test slower_fetch_does_not_overwrite_newer_updates ... ok
-test fetch_loads_snapshot_and_later_updates_override_it ... ok
-test fetch_error_does_not_stop_subscription_updates ... ok
-test subscribe_error_does_not_stop_later_updates ... ok
 test result: ok. 4 passed; 0 failed
 
-$ cargo clippy --all-targets --all-features -- -D warnings
+$ cargo clippy --all-targets \
+    --all-features -- -D warnings
 $ cargo fmt --all -- --check</code></pre>
     </section>
   </main>
