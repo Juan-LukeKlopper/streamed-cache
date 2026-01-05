@@ -1,0 +1,8 @@
+/target
+
+# local diagram authoring cache
+.archify/
+
+# editor and OS noise
+.DS_Store
+*.swp

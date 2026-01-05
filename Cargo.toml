@@ -1,0 +1,18 @@
+[package]
+name = "streamed-cache"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+readme = "README.md"
+description = "A synchronous-read cache kept fresh by a background fetch + subscription task"
+repository = "https://github.com/Juan-LukeKlopper/streamed-cache"
+keywords = ["cache", "async", "tokio", "futures", "streams"]
+categories = ["asynchronous", "caching"]
+
+[dependencies]
+async-trait = "0.1.73"
+futures = "0.3"
+tokio = { version = "1.32.0", features = ["rt", "macros", "time", "sync"] }
+
+[dev-dependencies]
+maplit = "1.0.2"
