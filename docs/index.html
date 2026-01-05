@@ -1,189 +1,121 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#020617" id="meta-theme-color">
-  <title>streamed-cache — design notes</title>
-  <meta name="description" content="A synchronous-read temperature cache kept fresh by a background task: architecture, race ordering, and low-level async Rust mechanics.">
-  <script src="assets/theme-init.js"></script>
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fbfaf8">
+  <title>streamed-cache — documentation</title>
+  <meta name="description" content="Design notes for streamed-cache: a synchronous-read cache kept fresh by a slow snapshot fetch and an incremental subscription stream.">
   <link rel="stylesheet" href="assets/styles.css">
 </head>
-<body id="top">
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
 
-<a class="skip-link" href="#main">Skip to content</a>
-
-<header class="nav-wrap">
-  <nav class="site-nav" aria-label="Section navigation">
-    <a class="brand" href="#top" aria-label="streamed-cache design notes — back to top">
-      <span class="brand-mark" aria-hidden="true">S</span>
-      <span>streamed-cache</span>
-      <span class="brand-slash" aria-hidden="true">/</span>
-      <span class="brand-sub" style="color: var(--text-muted); font-weight: 500;">design notes</span>
-    </a>
-    <ul class="nav-links">
-      <li><a href="#architecture">Architecture</a></li>
-      <li><a href="#default">Default vs streamed</a></li>
-      <li><a href="#race">Race timeline</a></li>
-      <li><a href="#mechanics">Mechanics</a></li>
-      <li><a href="#tests">Tests</a></li>
-    </ul>
-    <div class="nav-actions">
-      <span class="nav-pill">Rust · async</span>
-      <button class="theme-btn" id="theme-toggle" type="button" aria-label="Switch to light theme" aria-pressed="true">
-        <span class="theme-icon" aria-hidden="true"></span>
-        <span id="theme-label">Dark</span>
-      </button>
+  <header class="page-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="streamed-cache documentation — back to top">streamed-cache</a>
+      <nav class="site-nav" aria-label="Section navigation">
+        <a href="#architecture">Architecture</a>
+        <a href="#comparison">Comparison</a>
+        <a href="#sequence">Sequence</a>
+        <a href="#mechanics">Mechanics</a>
+        <a href="#tests">Tests</a>
+      </nav>
+      <a class="header-link" href="https://github.com/Juan-LukeKlopper/streamed-cache">GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
     </div>
-  </nav>
-</header>
+  </header>
 
-<main id="main">
-
-  <section class="hero container" aria-labelledby="hero-title">
-    <div>
-      <h1 id="hero-title">Two sources.<br>One cache.<br><span class="accent">Zero stale reads.</span></h1>
-      <p class="lede">
-        A synchronous-read temperature cache kept fresh in the background by a slow full snapshot
-        <code>fetch()</code> and a fast incremental <code>subscribe()</code> stream. One spawned
-        task races both with <strong><code>futures::select!</code></strong>, while
-        <strong>freshness-aware writes</strong> keep the newest delivered value in a shared
-        <code>Arc&lt;Mutex&lt;HashMap&gt;&gt;</code>.
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="page-title">
+      <h1 id="page-title">streamed-cache</h1>
+      <p class="meta">Rust 2021 · Tokio · futures · MIT</p>
+      <p class="lead">
+        A synchronous-read cache kept fresh in the background by two asynchronous sources: a slow
+        full-snapshot <code>fetch()</code> and a fast incremental <code>subscribe()</code> stream.
+        One background task polls both, and every read is a short local lock-and-copy.
       </p>
-      <ul class="chips" aria-label="Implementation highlights">
-        <li class="chip accent">Arc&lt;Mutex&lt;HashMap&gt;&gt;</li>
-        <li class="chip cyan">futures::select!</li>
-        <li class="chip">FusedFuture · pin_mut!</li>
-        <li class="chip violet">TryStreamExt::try_next</li>
-        <li class="chip">Tokio spawn</li>
-        <li class="chip">MIT</li>
-      </ul>
-      <div class="cta-row">
-        <a class="btn primary" href="#architecture">Read the architecture <span aria-hidden="true">↓</span></a>
-        <a class="btn" href="diagrams/architecture.html">Open interactive diagram <span aria-hidden="true">↗</span></a>
+      <div class="hero-links">
+        <a class="primary-link" href="diagrams/architecture.html">Open interactive architecture diagram <span aria-hidden="true">↗</span></a>
+        <a class="text-link" href="https://github.com/Juan-LukeKlopper/streamed-cache/blob/main/src/lib.rs">Read the source on GitHub</a>
       </div>
-    </div>
 
-    <aside class="trace-card" aria-label="Cache ordering example">
-      <div class="trace-head">
-        <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span>ordering.example</span>
-        <span class="pill">select! loop</span>
-      </div>
-      <div class="trace-body">
-        <div class="trace-row">
-          <span class="trace-key">subscribe()</span>
-          <span class="trace-values">
-            <span class="val">London = 27</span>
-            <span class="val live">Paris = 32</span>
-          </span>
+      <dl class="facts">
+        <div>
+          <dt>Sync reads</dt>
+          <dd><code>get(city)</code> returns the latest delivered value without awaiting the API.</dd>
         </div>
-        <div class="trace-row">
-          <span class="trace-key">fetch()</span>
-          <span class="trace-values">
-            <span class="val">Berlin = 29</span>
-            <span class="val stale">Paris = 31</span>
-          </span>
+        <div>
+          <dt>Concurrent sources</dt>
+          <dd><code>fetch()</code> and <code>subscribe()</code> run in one <code>futures::select!</code> loop.</dd>
         </div>
-        <div class="trace-out">
-          <div class="line"><span class="fn">insert(London, 27)</span><span class="ok">applied</span></div>
-          <div class="line"><span class="fn">insert(Paris, 32)</span><span class="ok">applied</span></div>
-          <div class="line"><span class="fn">entry(Berlin).or_insert(29)</span><span class="ok">filled</span></div>
-          <div class="line"><span class="fn">entry(Paris).or_insert(31)</span><span class="muted">ignored</span></div>
-          <div class="final"><span class="fn">get("Paris")</span> → <strong>Some(32)</strong></div>
+        <div>
+          <dt>Freshness rule</dt>
+          <dd>Live updates <code>insert</code>; the slow snapshot uses <code>entry().or_insert()</code>.</dd>
         </div>
-      </div>
-    </aside>
-  </section>
+      </dl>
+    </section>
 
-  <!-- ============================ Architecture ============================ -->
-
-  <section id="architecture" class="section container" aria-labelledby="architecture-title">
-    <div class="section-head">
-      <h2 id="architecture-title">How the cache is wired</h2>
+    <section class="section" id="architecture" aria-labelledby="architecture-title">
+      <h2 id="architecture-title">Architecture</h2>
       <p>
-        A <code>StreamCache</code> owns one shared map and one Tokio background task. The read side is
-        a plain synchronous lock-and-copy; the write side multiplexes a one-shot <code>fetch</code>
-        future with an unbounded <code>subscribe</code> stream.
+        <code>StreamCache</code> owns one shared map and one Tokio background task. The read side is a
+        short <code>std::sync::Mutex</code> lock followed by a value copy. The write side polls a
+        one-shot <code>fetch</code> future and an unbounded <code>subscribe</code> stream together,
+        applying both under the same lock.
       </p>
-    </div>
 
-    <figure class="diagram-figure">
-      <div class="diagram-shell">
-        <div class="diagram-bar">
-          <div class="left">
-            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="diagram-tag">ARCHITECTURE</span>
-            <span>components · sync read path · background poller</span>
-          </div>
-          <a href="diagrams/architecture.html" target="_blank" rel="noopener noreferrer">Open full viewer <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
+      <figure>
+        <div class="diagram-viewport" tabindex="0" role="region" aria-label="Streamed cache architecture diagram; scroll horizontally on narrow screens">
+          <img
+            src="diagrams/architecture.png"
+            width="2880"
+            height="1185"
+            alt="Architecture diagram: a Consumer calls StreamCache.get(); StreamCache reads the shared Arc Mutex HashMap; a tokio::spawn background task polls fetch() and subscribe() and writes to the shared map.">
         </div>
-        <iframe
-          class="diagram-embed frame-architecture"
-          data-diagram="diagrams/architecture.html"
-          src="diagrams/architecture.html?embed=1&amp;theme=dark"
-          title="Streamed cache architecture diagram"
-          aria-describedby="caption-architecture"
-          loading="lazy">
-          <p>Your browser does not support iframes. <a href="diagrams/architecture.html">Open the architecture diagram</a>.</p>
-        </iframe>
-      </div>
-      <figcaption class="diagram-caption" id="caption-architecture">
-        <span>Interactive Archify diagram — focus nodes, inspect relationships, or open full viewer for guided views.</span>
-        <span>Shared state: Arc&lt;Mutex&lt;HashMap&lt;City, u64&gt;&gt;&gt;</span>
-      </figcaption>
-    </figure>
-  </section>
+        <figcaption>
+          <span><strong>Figure 1.</strong> Sync read path, background poller, and the shared map.</span>
+          <a href="diagrams/architecture.html">Open interactive version <span aria-hidden="true">↗</span></a>
+        </figcaption>
+        <p class="diagram-hint">Swipe sideways to pan the diagram.</p>
+      </figure>
+    </section>
 
-  <!-- ============================ Default vs streamed ============================ -->
-
-  <section id="default" class="section container" aria-labelledby="default-title">
-    <div class="section-head">
-      <h2 id="default-title">Default first pass vs streamed-cache</h2>
+    <section class="section" id="comparison" aria-labelledby="comparison-title">
+      <h2 id="comparison-title">Default first pass vs streamed-cache</h2>
       <p>
-        The obvious implementation either awaits the slow snapshot before it starts listening, or
-        races both sources while writing every value with an unconditional <code>insert</code>. Both
-        paths can let stale data win. Here is what changes.
+        A straightforward first pass either awaits the slow snapshot before listening to updates or
+        races both sources using the same unconditional write. Both approaches can return stale data.
       </p>
-    </div>
 
-    <div class="compare-grid">
-      <article class="compare-card bad">
-        <div class="compare-top">
-          <span class="status-dot" aria-hidden="true"></span>
+      <div class="comparison-grid">
+        <article class="comparison-col">
           <h3>Default first pass</h3>
-          <span class="badge bad">stale-prone</span>
-        </div>
-        <ul>
-          <li><span><strong>Sequential setup</strong> — awaiting <code>fetch().await</code> first means <code>subscribe()</code> starts only after the slow snapshot; live updates during that window are missed.</span></li>
-          <li><span><strong>Unconditional writes</strong> — if both sources run concurrently with the same <code>insert</code>, the slow snapshot returning Paris 31 overwrites the newer Paris 32.</span></li>
-          <li><span><strong>Loop safety</strong> — re-polling a completed fetch future in <code>select!</code> without <code>.fuse()</code> is the classic panic trap.</span></li>
-        </ul>
-<pre class="code" tabindex="0" role="region" aria-label="Default first-pass code sketch"><code><span class="c">// default first pass (sketch)</span>
+          <ul>
+            <li><strong>Sequential setup.</strong> Awaiting <code>fetch().await</code> first delays the start of <code>subscribe()</code>, missing updates during the snapshot.</li>
+            <li><strong>Unguarded writes.</strong> Using <code>insert</code> for both sources lets a slow snapshot overwrite a newer subscription value.</li>
+            <li><strong>Unsafe loop polling.</strong> Re-polling a completed fetch future in <code>select!</code> without <code>.fuse()</code> can panic.</li>
+          </ul>
+<pre><code><span class="comment">// default first pass (sketch)</span>
 let snapshot = api.fetch().await;
 let mut updates = api.subscribe().await;
 
 for (city, temp) in snapshot {
-    results.insert(city, temp);      <span class="c">// unguarded write</span>
+    results.insert(city, temp);      <span class="comment">// overwrites newer values</span>
 }
 while let Some(Ok((city, temp))) = updates.next().await {
     results.insert(city, temp);
 }</code></pre>
-      </article>
+        </article>
 
-      <article class="compare-card good">
-        <div class="compare-top">
-          <span class="status-dot" aria-hidden="true"></span>
+        <article class="comparison-col">
           <h3>streamed-cache</h3>
-          <span class="badge good">freshness-aware</span>
-        </div>
-        <ul>
-          <li><span><strong>Concurrent from t=0</strong> — one <code>select!</code> loop polls the <code>fetch</code> Future and the <code>subscribe</code> stream together; the live feed never waits for the snapshot.</span></li>
-          <li><span><strong>Ordered writes</strong> — live updates use <code>insert</code>; the slow snapshot uses <code>entry(city).or_insert(temp)</code>, so it fills missing cities but never clobbers newer values.</span></li>
-          <li><span><strong>Loop safety</strong> — <code>.fuse()</code> marks the completed fetch as terminated, so <code>select!</code> skips it on later iterations.</span></li>
-        </ul>
-<pre class="code" tabindex="0" role="region" aria-label="Streamed-cache select loop code"><code><span class="c">// streamed-cache</span>
+          <ul>
+            <li><strong>Concurrent from the start.</strong> One <code>select!</code> loop polls the <code>fetch</code> future and the <code>subscribe</code> stream together.</li>
+            <li><strong>Ordered writes.</strong> Live updates use <code>insert</code>; the slow snapshot uses <code>entry(city).or_insert(temp)</code> so it fills gaps without clobbering newer values.</li>
+            <li><strong>Safe loop polling.</strong> <code>.fuse()</code> marks the completed fetch as terminated so later iterations skip it.</li>
+          </ul>
+<pre><code><span class="comment">// streamed-cache</span>
 futures::select! {
     fetch_result = fetch_future =&gt; {
         if let Ok(initial) = fetch_result {
@@ -201,232 +133,110 @@ futures::select! {
     }
     complete =&gt; break,
 }</code></pre>
-      </article>
-    </div>
-
-    <figure class="diagram-figure">
-      <div class="diagram-shell">
-        <div class="diagram-bar">
-          <div class="left">
-            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="diagram-tag">WORKFLOW</span>
-            <span>update merge · default lane vs streamed-cache lane</span>
-          </div>
-          <a href="diagrams/default-vs-streamed.html" target="_blank" rel="noopener noreferrer">Open full viewer <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
-        </div>
-        <iframe
-          class="diagram-embed frame-workflow"
-          data-diagram="diagrams/default-vs-streamed.html"
-          src="diagrams/default-vs-streamed.html?embed=1&amp;theme=dark"
-          title="Default vs streamed cache update merge workflow"
-          aria-describedby="caption-workflow"
-          loading="lazy">
-          <p>Your browser does not support iframes. <a href="diagrams/default-vs-streamed.html">Open the workflow diagram</a>.</p>
-        </iframe>
+        </article>
       </div>
-      <figcaption class="diagram-caption" id="caption-workflow">
-        <span>Workflow comparison — same test case, two implementations.</span>
-        <span>Outcome: get("Paris") returns 32, get("Berlin") returns 29.</span>
-      </figcaption>
-    </figure>
-  </section>
 
-  <!-- ============================ Sequence ============================ -->
+      <figure>
+        <div class="diagram-viewport" tabindex="0" role="region" aria-label="Default versus streamed-cache update workflow diagram; scroll horizontally on narrow screens">
+          <img
+            src="diagrams/default-vs-streamed.png"
+            width="2880"
+            height="1109"
+            alt="Workflow comparison: the default lane awaits fetch, inserts the snapshot with an unconditional write, then returns a stale Paris value of 31. The streamed-cache lane runs fetch and subscribe together, inserts Paris 32 from the subscription, and uses or_insert for Berlin 29 and Paris 31.">
+        </div>
+        <figcaption>
+          <span><strong>Figure 2.</strong> How the same race resolves in each implementation.</span>
+          <a href="diagrams/default-vs-streamed.html">Open interactive version <span aria-hidden="true">↗</span></a>
+        </figcaption>
+        <p class="diagram-hint">Swipe sideways to pan the diagram.</p>
+      </figure>
+    </section>
 
-  <section id="race" class="section container" aria-labelledby="race-title">
-    <div class="section-head">
-      <h2 id="race-title">The race, step by step</h2>
+    <section class="section" id="sequence" aria-labelledby="sequence-title">
+      <h2 id="sequence-title">The race, step by step</h2>
       <p>
-        The scenario from <code>tests/cache.rs</code>: subscription updates arrive first, then the
-        slow snapshot resolves with a stale Paris value. This trace shows every lock, write, and
+        This scenario from <code>tests/cache.rs</code> sends subscription updates first, then resolves
+        the slow snapshot with a stale Paris value. The trace shows every lock, write, and
         synchronous read.
       </p>
-    </div>
 
-    <figure class="diagram-figure">
-      <div class="diagram-shell">
-        <div class="diagram-bar">
-          <div class="left">
-            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="diagram-tag">SEQUENCE</span>
-            <span>subscribe updates → late fetch → or_insert → sync get</span>
-          </div>
-          <a href="diagrams/slow-fetch-race.html" target="_blank" rel="noopener noreferrer">Open full viewer <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
+      <figure>
+        <div class="diagram-viewport" tabindex="0" role="region" aria-label="Slow fetch versus newer subscription updates sequence diagram; scroll horizontally on narrow screens">
+          <img
+            src="diagrams/slow-fetch-race.png"
+            width="2880"
+            height="1992"
+            alt="Sequence diagram: subscribe delivers London 27 and Paris 32, which are inserted into the shared map. A late fetch resolves with Berlin 29 and Paris 31; or_insert adds Berlin and keeps Paris 32. A synchronous get for Paris locks the map and returns Some(32).">
         </div>
-        <iframe
-          class="diagram-embed frame-sequence"
-          data-diagram="diagrams/slow-fetch-race.html"
-          src="diagrams/slow-fetch-race.html?embed=1&amp;theme=dark"
-          title="Slow fetch versus newer subscription updates sequence diagram"
-          aria-describedby="caption-sequence"
-          loading="lazy">
-          <p>Your browser does not support iframes. <a href="diagrams/slow-fetch-race.html">Open the sequence diagram</a>.</p>
-        </iframe>
-      </div>
-      <figcaption class="diagram-caption" id="caption-sequence">
-        <span>Sequence diagram — live updates insert; the late snapshot only fills gaps.</span>
-        <span>Illustrative values from the deterministic Notify-gated test.</span>
-      </figcaption>
-    </figure>
-  </section>
+        <figcaption>
+          <span><strong>Figure 3.</strong> Subscription updates win over a late snapshot for the same city.</span>
+          <a href="diagrams/slow-fetch-race.html">Open interactive version <span aria-hidden="true">↗</span></a>
+        </figcaption>
+        <p class="diagram-hint">Swipe sideways to pan the diagram.</p>
+      </figure>
+    </section>
 
-  <!-- ============================ Mechanics ============================ -->
+    <section class="section" id="mechanics" aria-labelledby="mechanics-title">
+      <h2 id="mechanics-title">Low-level mechanics</h2>
+      <p>The implementation lives in <code>src/lib.rs</code>. These are the async primitives it relies on and the reason each one is present.</p>
 
-  <section id="mechanics" class="section container" aria-labelledby="mechanics-title">
-    <div class="section-head">
-      <h2 id="mechanics-title">Low-level mechanics in play</h2>
-      <p>
-        The whole implementation lives in <code>src/lib.rs</code>. These are the async Rust
-        primitives doing the heavy lifting and why each one is there.
-      </p>
-    </div>
-
-    <div class="mech-grid">
-      <article class="mech-card">
-        <span class="mech-chip">Arc&lt;Mutex&lt;HashMap&gt;&gt;</span>
-        <h3>Sync state across the boundary</h3>
-        <p>
-          The spawned task and <code>get()</code> share the map through an <code>Arc</code>. A
-          <code>std::sync::Mutex</code> keeps <code>get</code> synchronous; lock scopes cover a few
-          map operations and never cross an <code>.await</code> point.
-        </p>
-      </article>
-
-      <article class="mech-card">
-        <span class="mech-chip">tokio::spawn</span>
-        <h3>Detached background poller</h3>
-        <p>
-          <code>new()</code> clones the <code>Arc</code> and spawns a <code>Send + 'static</code>
-          task. <code>Api: Send + Sync + 'static</code> and <code>async_trait</code> keep the futures
-          Send. Dropping the cache does not cancel the detached task while it still holds the Arc.
-        </p>
-      </article>
-
-      <article class="mech-card">
-        <span class="mech-chip">futures::select!</span>
-        <h3>One Future + one Stream</h3>
-        <p>
-          <code>fetch()</code> is a one-shot Future; <code>subscribe()</code> is a long-lived
-          <code>BoxStream</code>. <code>select!</code> polls both each iteration and picks
-          pseudo-randomly when both are ready, so a busy stream cannot starve the snapshot.
-        </p>
-      </article>
-
-      <article class="mech-card">
-        <span class="mech-chip">.fuse()</span>
-        <h3>Terminated once, skipped later</h3>
-        <p>
-          <code>Fuse</code> sets its inner future to <code>None</code> after completion and returns
-          <code>Pending</code> afterwards. <code>select!</code> skips terminated branches; fusing
-          happens once outside the loop to avoid re-polling a finished fetch.
-        </p>
-      </article>
-
-      <article class="mech-card">
-        <span class="mech-chip">pin_mut!</span>
-        <h3>Pinning !Unpin futures</h3>
-        <p>
-          <code>select!</code> polls named futures through <code>Pin&lt;&amp;mut _&gt;</code>. A
-          general <code>async fn</code> future is <code>!Unpin</code>, so
-          <code>pin_mut!</code> pins it on the stack. The boxed <code>async_trait</code> future is
-          Unpin, but pinning keeps the pattern general.
-        </p>
-      </article>
-
-      <article class="mech-card">
-        <span class="mech-chip">try_next()</span>
-        <h3>Fallible, cancellation-safe polling</h3>
-        <p>
-          Adapts <code>Stream&lt;Item = Result&lt;..&gt;&gt;</code> into a
-          <code>Result&lt;Option&lt;_&gt;, E&gt;</code> future. A pending poll consumes no item, so
-          when the fetch branch wins and the future is dropped, the next iteration can safely poll
-          the stream again.
-        </p>
-      </article>
-    </div>
-
-    <div class="note-box">
-      <strong>Freshness rule:</strong> <code>subscribe</code> writes with <code>insert</code> (latest
-      delivered update wins); <code>fetch</code> writes with <code>entry(city).or_insert(temp)</code>
-      (a slow snapshot only fills missing cities). Both arrival orders therefore converge on the newest
-      delivered value.
-    </div>
-  </section>
-
-  <!-- ============================ Tests ============================ -->
-
-  <section id="tests" class="section container" aria-labelledby="tests-title">
-    <div class="section-head">
-      <h2 id="tests-title">Deterministic tests, not sleeps</h2>
-      <p>
-        Each test supplies a fake <code>Api</code> with <code>tokio::sync::Notify</code> gates that
-        control exactly when the fetch resolves and when updates arrive. A timeout-bounded
-        <code>wait_until</code> loop polls the synchronous <code>get</code>.
-      </p>
-    </div>
-
-    <div class="tests-layout">
-      <div class="test-grid">
-        <article class="test-card">
-          <div class="test-head">
-            <span class="test-status">PASS</span>
-            <h3><code class="test-name">slower_fetch_does_not_overwrite_newer_updates</code></h3>
-          </div>
-          <p>Subscribe delivers London 27 and Paris 32; the gated slow fetch then returns Berlin 29 and stale Paris 31. Berlin is added, Paris stays 32.</p>
+      <div class="mechanics-grid">
+        <article class="mechanic">
+          <h3><code>Arc&lt;Mutex&lt;HashMap&gt;&gt;</code></h3>
+          <p>The spawned task and <code>get()</code> share the map through an <code>Arc</code>. A <code>std::sync::Mutex</code> keeps <code>get</code> synchronous, and its critical sections never cross an <code>.await</code>.</p>
         </article>
-        <article class="test-card">
-          <div class="test-head">
-            <span class="test-status">PASS</span>
-            <h3><code class="test-name">fetch_loads_snapshot_and_later_updates_override_it</code></h3>
-          </div>
-          <p>The snapshot loads Paris 31 and Berlin 29 first; a gated subscription update then overrides Paris to 32. Unknown cities return <code>None</code>.</p>
+        <article class="mechanic">
+          <h3><code>tokio::spawn</code></h3>
+          <p><code>new()</code> clones the <code>Arc</code> and spawns a <code>Send + 'static</code> task. <code>Api: Send + Sync + 'static</code> and <code>async_trait</code> keep the futures <code>Send</code>.</p>
         </article>
-        <article class="test-card">
-          <div class="test-head">
-            <span class="test-status">PASS</span>
-            <h3><code class="test-name">fetch_error_does_not_stop_subscription_updates</code></h3>
-          </div>
-          <p>A failing fetch is logged without stopping the loop; subscription updates still apply, and the latest of two updates for London wins.</p>
+        <article class="mechanic">
+          <h3><code>futures::select!</code></h3>
+          <p><code>fetch()</code> is a one-shot future and <code>subscribe()</code> is a long-lived <code>BoxStream</code>. <code>select!</code> polls both each iteration and chooses pseudo-randomly when both are ready, preventing starvation.</p>
         </article>
-        <article class="test-card">
-          <div class="test-head">
-            <span class="test-status">PASS</span>
-            <h3><code class="test-name">subscribe_error_does_not_stop_later_updates</code></h3>
-          </div>
-          <p>A stream item error is skipped and a subsequent London update is still applied to the cache.</p>
+        <article class="mechanic">
+          <h3><code>.fuse()</code></h3>
+          <p><code>Fuse</code> clears its inner future after completion and returns <code>Pending</code> afterward. <code>select!</code> skips terminated branches, so fusing happens once outside the loop.</p>
+        </article>
+        <article class="mechanic">
+          <h3><code>pin_mut!</code></h3>
+          <p><code>select!</code> polls named futures through <code>Pin&lt;&amp;mut _&gt;</code>. General <code>async fn</code> futures are <code>!Unpin</code>, so <code>pin_mut!</code> pins them on the stack.</p>
+        </article>
+        <article class="mechanic">
+          <h3><code>try_next()</code></h3>
+          <p><code>TryStreamExt::try_next()</code> adapts <code>Stream&lt;Item = Result&lt;..&gt;&gt;</code> into a <code>Result&lt;Option&lt;_&gt;, E&gt;</code> future. A pending poll consumes no item, so dropping the future on another branch is cancellation-safe.</p>
         </article>
       </div>
+    </section>
 
-      <aside class="terminal">
-        <div class="terminal-head">
-          <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span>verification</span>
-        </div>
-<pre tabindex="0" role="region" aria-label="Verification commands and test output"><span class="prompt">$</span> cargo test
+    <section class="section" id="tests" aria-labelledby="tests-title">
+      <h2 id="tests-title">Tests</h2>
+      <p>
+        The tests use <code>tokio::sync::Notify</code> gates instead of sleeps to force the interesting
+        interleavings deterministically:
+      </p>
+      <ol class="tests-list">
+        <li><code>slower_fetch_does_not_overwrite_newer_updates</code> — subscription delivers London 27 and Paris 32; the released fetch returns Berlin 29 and stale Paris 31. Berlin is added and Paris stays 32.</li>
+        <li><code>fetch_loads_snapshot_and_later_updates_override_it</code> — the snapshot loads Paris 31 and Berlin 29 first; a gated subscription update then overrides Paris to 32.</li>
+        <li><code>fetch_error_does_not_stop_subscription_updates</code> — a failed fetch is logged and subscription updates continue, with the latest London update winning.</li>
+        <li><code>subscribe_error_does_not_stop_later_updates</code> — a stream error is skipped and a later London update is still applied.</li>
+      </ol>
+
+<pre><code>$ cargo test
 running 4 tests
-<span class="ok-text">test slower_fetch_does_not_overwrite_newer_updates ... ok</span>
-<span class="ok-text">test fetch_loads_snapshot_and_later_updates_override_it ... ok</span>
-<span class="ok-text">test fetch_error_does_not_stop_subscription_updates ... ok</span>
-<span class="ok-text">test subscribe_error_does_not_stop_later_updates ... ok</span>
-<span class="dim">test result: ok. 4 passed; 0 failed</span>
+test slower_fetch_does_not_overwrite_newer_updates ... ok
+test fetch_loads_snapshot_and_later_updates_override_it ... ok
+test fetch_error_does_not_stop_subscription_updates ... ok
+test subscribe_error_does_not_stop_later_updates ... ok
+test result: ok. 4 passed; 0 failed
 
-<span class="prompt">$</span> cargo clippy --all-targets --all-features -- -D warnings
-<span class="dim">Finished `dev` profile</span>
-<span class="prompt">$</span> cargo fmt --all -- --check
-<span class="dim">(clean)</span></pre>
-      </aside>
-    </div>
-  </section>
+$ cargo clippy --all-targets --all-features -- -D warnings
+$ cargo fmt --all -- --check</code></pre>
+    </section>
+  </main>
 
-</main>
-
-<footer>
-  <div class="container footer-row">
-    <span>streamed-cache · MIT licensed · <code>src/lib.rs</code> · <code>tests/cache.rs</code></span>
-    <span>Interactive diagrams rendered with Archify · open any full viewer for guided views and exports</span>
-  </div>
-</footer>
-
-<script src="assets/app.js"></script>
+  <footer class="site-footer">
+    <span>streamed-cache · MIT License · <code>src/lib.rs</code> · <code>tests/cache.rs</code></span>
+    <a href="https://github.com/Juan-LukeKlopper/streamed-cache">github.com/Juan-LukeKlopper/streamed-cache <span aria-hidden="true">↗</span></a>
+  </footer>
 </body>
 </html>

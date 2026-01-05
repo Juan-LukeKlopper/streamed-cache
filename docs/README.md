@@ -1,17 +1,16 @@
 # Visual documentation
 
-Interactive design notes for `streamed-cache`, published at:
+Design notes for `streamed-cache`, published at:
 
 **https://juan-lukeklopper.github.io/streamed-cache/**
 
 ## Structure
 
 ```text
-index.html                 authored walkthrough page
+index.html                 authored documentation page
 assets/styles.css          external stylesheet, unminified and sectioned
-assets/theme-init.js       early theme selection (dark/light)
-assets/app.js              theme toggle, diagram frame theming and auto-fit
 diagrams/*.html            self-contained interactive Archify viewers (generated)
+diagrams/*.png             high-resolution static diagram previews used on the page
 diagrams/source/*.json     readable diagram definitions used to generate the viewers
 ```
 
@@ -26,4 +25,5 @@ archify finalize sequence docs/diagrams/source/slow-fetch-race.json docs/diagram
 archify finalize workflow docs/diagrams/source/default-vs-streamed.json docs/diagrams/default-vs-streamed.html --quality showcase
 ```
 
-The generated HTML files are self-contained and should not be hand-edited.
+The generated HTML files are self-contained and should not be hand-edited. After regenerating a
+viewer, refresh its `diagrams/*.png` preview used by `index.html`.
