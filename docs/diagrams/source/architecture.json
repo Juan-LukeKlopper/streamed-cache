@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Streamed Cache Architecture",
+    "output": "docs/diagrams/architecture.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "sync_read",
+        "label": "Sync read path",
+        "focus": [
+          "consumer",
+          "cache",
+          "state"
+        ],
+        "note": "get(city) locks the map and copies the value: no async, no network."
+      },
+      {
+        "id": "background_update",
+        "label": "Background update path",
+        "focus": [
+          "fetch",
+          "subscribe",
+          "task",
+          "state"
+        ],
+        "note": "One spawned task polls both API sources and writes under the mutex."
+      },
+      {
+        "id": "freshness",
+        "label": "Freshness guard",
+        "focus": [
+          "task",
+          "state",
+          "fetch",
+          "subscribe"
+        ],
+        "note": "Live updates insert; a late snapshot fills gaps without clobbering newer values."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "consumer",
+      "type": "external",
+      "label": "Consumer",
+      "sublabel": "sync get(city)",
+      "pos": [
+        40,
+        280
+      ],
+      "size": [
+        120,
+        64
+      ]
+    },
+    {
+      "id": "cache",
+      "type": "backend",
+      "label": "StreamCache",
+      "sublabel": "sync facade + spawn",
+      "pos": [
+        255,
+        280
+      ],
+      "size": [
+        150,
+        64
+      ]
+    },
+    {
+      "id": "state",
+      "type": "database",
+      "label": "Shared map",
+      "sublabel": "Arc<Mutex<HashMap<City, u64>>>",
+      "pos": [
+        500,
+        280
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "Background task",
+      "sublabel": "tokio::spawn · select! loop",
+      "tag": "owns both sources",
+      "pos": [
+        780,
+        280
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "fetch",
+      "type": "cloud",
+      "label": "fetch()",
+      "sublabel": "slow snapshot · Future",
+      "pos": [
+        780,
+        80
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "subscribe",
+      "type": "messagebus",
+      "label": "subscribe()",
+      "sublabel": "updates · BoxStream",
+      "pos": [
+        1030,
+        280
+      ],
+      "size": [
+        160,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "consumer-get",
+      "from": "consumer",
+      "to": "cache",
+      "label": "get(city)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "cache-read",
+      "from": "cache",
+      "to": "state",
+      "label": "read lock"
+    },
+    {
+      "id": "task-write",
+      "from": "task",
+      "to": "state",
+      "label": "write lock",
+      "variant": "emphasis"
+    },
+    {
+      "id": "cache-spawn",
+      "from": "cache",
+      "to": "task",
+      "label": "spawns task",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "bottom",
+      "via": [
+        [
+          330,
+          430
+        ],
+        [
+          860,
+          430
+        ]
+      ],
+      "labelSegment": 1
+    },
+    {
+      "id": "fetch-snapshot",
+      "from": "fetch",
+      "to": "task",
+      "label": "snapshot"
+    },
+    {
+      "id": "subscribe-updates",
+      "from": "subscribe",
+      "to": "task",
+      "label": "updates"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Synchronous read",
+      "items": [
+        "get(city) takes the std::sync::Mutex and copies a u64",
+        "No await, no lock across an await point"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Background loop",
+      "items": [
+        "new() clones the Arc and calls tokio::spawn",
+        "futures::select! polls the fetch Future and subscribe stream together",
+        "The fused fetch future is skipped once it completes"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Freshness contract",
+      "items": [
+        "subscribe updates use insert: latest delivered value wins",
+        "fetch uses entry(..).or_insert(..): a stale snapshot only fills gaps",
+        "Both arrival orders converge on the newest value"
+      ]
+    }
+  ]
+}

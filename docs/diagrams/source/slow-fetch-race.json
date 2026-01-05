@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Slow Fetch vs Newer Subscription Updates",
+    "output": "docs/diagrams/slow-fetch-race.html",
+    "quality_profile": "showcase"
+  },
+  "participants": [
+    {
+      "id": "consumer",
+      "type": "external",
+      "label": "Consumer",
+      "sublabel": "sync get(city)"
+    },
+    {
+      "id": "cache",
+      "type": "backend",
+      "label": "StreamCache",
+      "sublabel": "read handle"
+    },
+    {
+      "id": "map",
+      "type": "database",
+      "label": "Shared map",
+      "sublabel": "Arc<Mutex<HashMap>>"
+    },
+    {
+      "id": "task",
+      "type": "backend",
+      "label": "Background task",
+      "sublabel": "select! loop"
+    },
+    {
+      "id": "fetch",
+      "type": "cloud",
+      "label": "fetch()",
+      "sublabel": "slow snapshot"
+    },
+    {
+      "id": "sub",
+      "type": "messagebus",
+      "label": "subscribe()",
+      "sublabel": "update stream"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 278,
+      "label": "1 · live updates arrive"
+    },
+    {
+      "from": 286,
+      "to": 414,
+      "label": "2 · slow snapshot merges"
+    },
+    {
+      "from": 422,
+      "to": 535,
+      "label": "3 · sync read"
+    }
+  ],
+  "messages": [
+    {
+      "id": "london-update",
+      "from": "sub",
+      "to": "task",
+      "y": 170,
+      "label": "London = 27",
+      "variant": "default"
+    },
+    {
+      "id": "london-insert",
+      "from": "task",
+      "to": "map",
+      "y": 198,
+      "label": "insert(London, 27)",
+      "variant": "default"
+    },
+    {
+      "id": "paris-update",
+      "from": "sub",
+      "to": "task",
+      "y": 226,
+      "label": "Paris = 32",
+      "variant": "emphasis"
+    },
+    {
+      "id": "paris-insert",
+      "from": "task",
+      "to": "map",
+      "y": 254,
+      "label": "insert(Paris, 32)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "late-fetch",
+      "from": "fetch",
+      "to": "task",
+      "y": 296,
+      "label": "Berlin 29, Paris 31",
+      "variant": "default",
+      "note": "slow snapshot resolves after newer live updates"
+    },
+    {
+      "id": "snapshot-merge",
+      "from": "task",
+      "to": "map",
+      "y": 365,
+      "label": "or_insert(snapshot)",
+      "variant": "default",
+      "note": "adds Berlin 29; keeps Paris 32"
+    },
+    {
+      "id": "read-paris",
+      "from": "consumer",
+      "to": "cache",
+      "y": 430,
+      "label": "get(\"Paris\")",
+      "variant": "default"
+    },
+    {
+      "id": "lock-map",
+      "from": "cache",
+      "to": "map",
+      "y": 458,
+      "label": "lock + copy",
+      "variant": "default"
+    },
+    {
+      "id": "return-value",
+      "from": "map",
+      "to": "cache",
+      "y": 486,
+      "label": "Some(32)",
+      "variant": "return"
+    },
+    {
+      "id": "return-caller",
+      "from": "cache",
+      "to": "consumer",
+      "y": 514,
+      "label": "Some(32)",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "task",
+      "from": 162,
+      "to": 382,
+      "type": "backend"
+    },
+    {
+      "participant": "map",
+      "from": 190,
+      "to": 212,
+      "type": "database"
+    },
+    {
+      "participant": "map",
+      "from": 246,
+      "to": 268,
+      "type": "database"
+    },
+    {
+      "participant": "map",
+      "from": 357,
+      "to": 382,
+      "type": "database"
+    },
+    {
+      "participant": "map",
+      "from": 450,
+      "to": 475,
+      "type": "database"
+    },
+    {
+      "participant": "cache",
+      "from": 422,
+      "to": 530,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Newer update wins",
+      "items": [
+        "subscribe delivers London 27, then Paris 32",
+        "The background task inserts each value as soon as it arrives"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Late snapshot",
+      "items": [
+        "fetch resolves with Berlin 29 and a stale Paris 31",
+        "or_insert adds Berlin but cannot overwrite the newer Paris 32"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Sync read",
+      "items": [
+        "get(\"Paris\") locks the map and returns Some(32)",
+        "The read path never awaits the background task or the API"
+      ]
+    }
+  ]
+}

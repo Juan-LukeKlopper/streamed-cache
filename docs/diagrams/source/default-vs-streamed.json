@@ -1,0 +1,183 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Update Merge: Default vs Streamed Cache",
+    "output": "docs/diagrams/default-vs-streamed.html",
+    "quality_profile": "showcase"
+  },
+  "lanes": [
+    {
+      "id": "naive",
+      "label": "Default first pass",
+      "variant": "exception"
+    },
+    {
+      "id": "streamed",
+      "label": "streamed-cache"
+    }
+  ],
+  "phases": [
+    {
+      "id": "start",
+      "label": "Start both sources",
+      "fromCol": 0,
+      "toCol": 1
+    },
+    {
+      "id": "merge",
+      "label": "Apply + merge",
+      "fromCol": 2,
+      "toCol": 3
+    }
+  ],
+  "mainPath": [
+    "streamed_loop",
+    "streamed_insert",
+    "streamed_merge",
+    "streamed_read"
+  ],
+  "nodes": [
+    {
+      "id": "naive_fetch",
+      "lane": "naive",
+      "col": 0,
+      "type": "backend",
+      "label": "fetch().await",
+      "sublabel": "slow snapshot blocks listening"
+    },
+    {
+      "id": "naive_insert",
+      "lane": "naive",
+      "col": 1,
+      "type": "database",
+      "label": "map.insert(snapshot)",
+      "sublabel": "Paris 31 overwrites 32"
+    },
+    {
+      "id": "naive_sub",
+      "lane": "naive",
+      "col": 2,
+      "type": "backend",
+      "label": "subscribe() later",
+      "sublabel": "live updates start late"
+    },
+    {
+      "id": "naive_read",
+      "lane": "naive",
+      "col": 3,
+      "type": "external",
+      "label": "get(\"Paris\") -> 31",
+      "sublabel": "stale snapshot returned"
+    },
+    {
+      "id": "streamed_loop",
+      "lane": "streamed",
+      "col": 0,
+      "type": "backend",
+      "label": "select! loop",
+      "sublabel": "fetch + subscribe polled together"
+    },
+    {
+      "id": "streamed_insert",
+      "lane": "streamed",
+      "col": 1,
+      "type": "database",
+      "label": "subscribe -> insert",
+      "sublabel": "Paris 32 applied first"
+    },
+    {
+      "id": "streamed_merge",
+      "lane": "streamed",
+      "col": 2,
+      "type": "backend",
+      "label": "fetch -> or_insert",
+      "sublabel": "adds Berlin 29; keeps Paris 32"
+    },
+    {
+      "id": "streamed_read",
+      "lane": "streamed",
+      "col": 3,
+      "type": "external",
+      "label": "get(\"Paris\") -> 32",
+      "sublabel": "newest delivered value returned"
+    }
+  ],
+  "edges": [
+    {
+      "id": "naive-fetch-insert",
+      "from": "naive_fetch",
+      "to": "naive_insert",
+      "label": "snapshot",
+      "variant": "default",
+      "role": "error"
+    },
+    {
+      "id": "naive-insert-sub",
+      "from": "naive_insert",
+      "to": "naive_sub",
+      "label": "then",
+      "variant": "dashed"
+    },
+    {
+      "id": "naive-sub-read",
+      "from": "naive_sub",
+      "to": "naive_read",
+      "label": "get",
+      "variant": "default",
+      "role": "error"
+    },
+    {
+      "id": "streamed-loop-insert",
+      "from": "streamed_loop",
+      "to": "streamed_insert",
+      "label": "live update",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "streamed-insert-merge",
+      "from": "streamed_insert",
+      "to": "streamed_merge",
+      "label": "slow snapshot",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "streamed-merge-read",
+      "from": "streamed_merge",
+      "to": "streamed_read",
+      "label": "sync get",
+      "variant": "emphasis",
+      "role": "main"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Default pitfalls",
+      "items": [
+        "Awaiting fetch() first delays the start of live listening",
+        "Writing every source with insert lets a slow snapshot overwrite newer data",
+        "get(\"Paris\") can return the stale snapshot value"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Streamed cache",
+      "items": [
+        "select! polls the fetch Future and subscribe stream from the start",
+        "Live updates insert; the snapshot uses entry(..).or_insert(..)",
+        "Both arrival orders converge on the newest delivered value"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Interface stays fixed",
+      "items": [
+        "StreamCache::new, get, and update_in_background keep their signatures",
+        "Arc<Mutex<HashMap>> keeps sync reads cheap and lock scopes short"
+      ]
+    }
+  ]
+}
