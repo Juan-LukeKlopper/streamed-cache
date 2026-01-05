@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#fbfaf8">
   <title>streamed-cache — documentation</title>
   <meta name="description" content="Design notes for streamed-cache: a synchronous-read cache kept fresh by a slow snapshot fetch and an incremental subscription stream.">
-  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="assets/styles.css?v=20260105-2">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -36,7 +36,7 @@
         One background task polls both, and every read is a short local lock-and-copy.
       </p>
       <div class="hero-links">
-        <a class="primary-link" href="diagrams/architecture.html">Open interactive architecture diagram <span aria-hidden="true">↗</span></a>
+        <a class="primary-link" href="#architecture">View architecture <span aria-hidden="true">↓</span></a>
         <a class="text-link" href="https://github.com/Juan-LukeKlopper/streamed-cache/blob/main/src/lib.rs">Read the source on GitHub</a>
       </div>
 

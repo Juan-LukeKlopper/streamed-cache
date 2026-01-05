@@ -20,6 +20,8 @@ html {
   scroll-behavior: smooth;
   scroll-padding-top: 80px;
   background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -563,8 +565,30 @@ figcaption a,
     gap: 12px;
   }
 
+  .brand {
+    font-size: 17px;
+  }
+
+  .header-link {
+    font-size: 15px;
+  }
+
   .hero {
     padding: 42px 0 32px;
+  }
+
+  body {
+    font-size: 17px;
+  }
+
+  .lead {
+    font-size: 18px;
+  }
+
+  .meta,
+  .facts dt,
+  .facts dd {
+    font-size: 15px;
   }
 
   .facts,
@@ -581,6 +605,12 @@ figcaption a,
     gap: 30px;
   }
 
+  .comparison-col li,
+  .mechanic p,
+  .tests-list {
+    font-size: 16px;
+  }
+
   .section {
     padding: 32px 0;
   }
@@ -594,13 +624,43 @@ figcaption a,
     padding-top: 4px;
   }
 
-  pre {
+  .mobile-diagram code {
+    font-size: 1em;
+  }
+
+  .m-label,
+  .m-box span,
+  .m-arrow {
+    font-size: 14px;
+  }
+
+  .m-box,
+  .m-box strong {
+    font-size: 15px;
+  }
+
+  .m-steps li {
+    font-size: 16px;
+  }
+
+  pre,
+  .comparison-col pre {
+    font-size: 14px;
+    line-height: 1.6;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
-  .lead {
-    font-size: 17px;
+  figcaption,
+  .site-footer {
+    font-size: 15px;
+  }
+
+  figcaption a,
+  .site-footer a,
+  .primary-link,
+  .text-link {
+    font-size: 15px;
   }
 }
 
